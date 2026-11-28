@@ -34,8 +34,10 @@ import datetime
 import utils.KickDataGrabber as KickDataGrabber
 import requests
 import utils.NoDriverBrowserCreator as NDBrowserCreator
+from utils.MemoryProfiler import MemoryProfiler
 
 baseSettings = Settings()
+memoryProfiler = MemoryProfiler(baseSettings.SASSBOT_MEMORY_PROFILE_INTERVAL_SECONDS, baseSettings.SASSBOT_LOG_LEVEL)
 component = tanjun.Component()
 logger = logging.getLogger(__name__)
 logger.setLevel(baseSettings.SASSBOT_LOG_LEVEL)
@@ -45,6 +47,20 @@ def load(client: tanjun.abc.Client) -> None:
     client.add_component(component.copy())
 
 async def platformChecker(isOnlineFunc: Callable,platformNotifFunc: Callable, userName: str, platformName: str, rest: hikari.impl.RESTClientImpl):
+    workflowStarted = time.monotonic()
+    NDBrowserCreator.LogProcessMemory("workflow_start", checkName=platformName)
+    try:
+        await _platformChecker(isOnlineFunc, platformNotifFunc, userName, platformName, rest)
+    finally:
+        NDBrowserCreator.LogProcessMemory("workflow_end", checkName=platformName)
+        try:
+            await asyncio.to_thread(memoryProfiler.record_snapshot, platformName)
+        except Exception:
+            logger.warning("could not record Python allocation profile", exc_info=True)
+        logger.debug("platform workflow duration platform=%s seconds=%.2f", platformName, time.monotonic() - workflowStarted)
+
+
+async def _platformChecker(isOnlineFunc: Callable,platformNotifFunc: Callable, userName: str, platformName: str, rest: hikari.impl.RESTClientImpl):
     checkStarted = time.monotonic()
     NDBrowserCreator.LogProcessMemory(f"check_start platform={platformName}")
     try:

@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file='.env', env_file_encoding='utf-8', extra='ignore')
     SASSBOT_LOG_LEVEL:int = 20 # DEBUG = 10, INFO = 20, WARNING = 30, ERROR = 40, CRITICAL = 50
     OTHER_LIBRARIES_LOG_LEVEL:int = 20 # DEBUG = 10, INFO = 20, WARNING = 30, ERROR = 40, CRITICAL = 50
+    SASSBOT_MEMORY_PROFILE_INTERVAL_SECONDS:int = 0 # 0 disables Python allocation snapshots; use 900 for 15-minute samples
 
     SECRET:str = ''
     GUILD_ID:int = 0 #Guild ID of the discord server

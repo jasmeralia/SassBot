@@ -1,12 +1,18 @@
 import os
 import platform
 import logging
-from pyvirtualdisplay import Display
 from DefaultConstants import Settings as Settings
+
+baseSettings = Settings()
+if baseSettings.SASSBOT_MEMORY_PROFILE_INTERVAL_SECONDS > 0:
+    import tracemalloc
+
+    tracemalloc.start(1)
+
+from pyvirtualdisplay import Display
 from utils.bot import build_bot
 import colorlog
 
-baseSettings = Settings()
 logger = logging.getLogger(__name__)
 logger.setLevel(baseSettings.SASSBOT_LOG_LEVEL)
 handler = colorlog.StreamHandler()

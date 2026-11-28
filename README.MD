@@ -140,6 +140,18 @@ block so cleanup still runs when a check raises. Compare the platform labels in
 these messages with container memory usage when investigating growth; process
 RSS does not include every byte charged to the container cgroup.
 
+For Python allocation-site profiling, set
+`SASSBOT_MEMORY_PROFILE_INTERVAL_SECONDS` to a positive interval (for example,
+`900` for a 15-minute interval). The bot then enables one-frame `tracemalloc`
+tracking and compares retained allocation sizes by source line after complete
+platform workflows, including database and notification handling. DEBUG logs
+report process RSS, traced memory, and the largest positive line-level
+allocation differences. Because scheduled workflows may overlap, the platform
+label marks the workflow that triggered the snapshot; allocation differences
+cover the entire process since the previous snapshot. Tracing adds runtime and
+memory overhead; enable it on one instance while investigating. The default
+`0` keeps profiling disabled.
+
 ### Update History
 - 10/14/26
     - Fixed Kick integration (updated pusher key)
