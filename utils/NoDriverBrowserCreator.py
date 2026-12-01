@@ -129,10 +129,33 @@ async def CloseNDBrowser(browser, page=None, checkName=None):
                 logger.debug("could not close browser page", exc_info=True)
         if browser is not None:
             LogProcessMemory("browser_closing", browser, checkName)
+            connection = getattr(browser, "connection", None)
+            listener = getattr(connection, "listener", None)
+            if connection is not None:
+                if listener is not None and listener.running:
+                    listener.cancel()
+                try:
+                    await asyncio.wait_for(
+                        connection.aclose(),
+                        timeout=1 * baseSettings.NODRIVER_WAIT_MULTIPLIER,
+                    )
+                except Exception:
+                    logger.warning("could not close browser websocket", exc_info=True)
+                if listener is not None and listener.task is not None:
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.gather(listener.task, return_exceptions=True),
+                            timeout=1 * baseSettings.NODRIVER_WAIT_MULTIPLIER,
+                        )
+                    except Exception:
+                        logger.warning("could not finish browser websocket listener", exc_info=True)
             try:
                 browser.stop()
             except Exception:
                 logger.warning("could not stop browser", exc_info=True)
+            if connection is not None and getattr(connection, "closed", False):
+                connection.websocket = None
+                connection.listener = None
             await asyncio.sleep(1 * baseSettings.NODRIVER_WAIT_MULTIPLIER)
         if browser is not None and platform.system() == "Linux":
             try:
