@@ -120,7 +120,54 @@ def IsRoot():
     except AttributeError:
         return ctypes.windll.shell32.IsUserAnAdmin() != 0
 
+async def _CloseNDBrowserConnection(connection, checkName=None):
+    if connection is None:
+        return
+    listener = getattr(connection, "listener", None)
+    if listener is not None and listener.running:
+        listener.cancel()
+    try:
+        await asyncio.wait_for(
+            connection.aclose(),
+            timeout=1 * baseSettings.NODRIVER_WAIT_MULTIPLIER,
+        )
+    except Exception:
+        logger.warning(
+            "could not close %s browser websocket",
+            checkName or "unknown",
+            exc_info=True,
+        )
+    if listener is not None and listener.task is not None:
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(listener.task, return_exceptions=True),
+                timeout=1 * baseSettings.NODRIVER_WAIT_MULTIPLIER,
+            )
+        except Exception:
+            logger.warning(
+                "could not finish %s browser websocket listener",
+                checkName or "unknown",
+                exc_info=True,
+            )
+    if getattr(connection, "closed", False):
+        connection.websocket = None
+        connection.listener = None
+
+
 async def CloseNDBrowser(browser, page=None, checkName=None):
+    browser_connections = []
+    if browser is not None:
+        browser_connections.extend(getattr(browser, "targets", []))
+        browser_connections.append(getattr(browser, "connection", None))
+    if page is not None:
+        browser_connections.append(page)
+    unique_connections = []
+    seen_connections = set()
+    for connection in browser_connections:
+        if connection is not None and id(connection) not in seen_connections:
+            unique_connections.append(connection)
+            seen_connections.add(id(connection))
+
     try:
         if page is not None:
             try:
@@ -129,33 +176,14 @@ async def CloseNDBrowser(browser, page=None, checkName=None):
                 logger.debug("could not close browser page", exc_info=True)
         if browser is not None:
             LogProcessMemory("browser_closing", browser, checkName)
-            connection = getattr(browser, "connection", None)
-            listener = getattr(connection, "listener", None)
-            if connection is not None:
-                if listener is not None and listener.running:
-                    listener.cancel()
-                try:
-                    await asyncio.wait_for(
-                        connection.aclose(),
-                        timeout=1 * baseSettings.NODRIVER_WAIT_MULTIPLIER,
-                    )
-                except Exception:
-                    logger.warning("could not close browser websocket", exc_info=True)
-                if listener is not None and listener.task is not None:
-                    try:
-                        await asyncio.wait_for(
-                            asyncio.gather(listener.task, return_exceptions=True),
-                            timeout=1 * baseSettings.NODRIVER_WAIT_MULTIPLIER,
-                        )
-                    except Exception:
-                        logger.warning("could not finish browser websocket listener", exc_info=True)
+            for connection in unique_connections:
+                await _CloseNDBrowserConnection(connection, checkName)
             try:
                 browser.stop()
             except Exception:
                 logger.warning("could not stop browser", exc_info=True)
-            if connection is not None and getattr(connection, "closed", False):
-                connection.websocket = None
-                connection.listener = None
+            if hasattr(browser, "targets"):
+                browser.targets.clear()
             await asyncio.sleep(1 * baseSettings.NODRIVER_WAIT_MULTIPLIER)
         if browser is not None and platform.system() == "Linux":
             try:
