@@ -43,12 +43,51 @@ class MemoryProfiler:
             ("websockets.legacy.client", "WebSocketClientProtocol"): 0,
             ("websockets.extensions.permessage_deflate", "PerMessageDeflate"): 0,
         }
-        for obj in gc.get_objects():
+        objects = gc.get_objects()
+        closed_protocols = 0
+        open_protocols = 0
+        sample_closed_protocol = None
+        for obj in objects:
             kind = type(obj)
             key = (kind.__module__, kind.__name__)
             if key in watched:
                 watched[key] += 1
-        return ",".join(f"{name}={count}" for (_, name), count in watched.items())
+            if key == ("websockets.legacy.client", "WebSocketClientProtocol"):
+                if getattr(obj, "closed", False):
+                    closed_protocols += 1
+                    if sample_closed_protocol is None:
+                        sample_closed_protocol = obj
+                else:
+                    open_protocols += 1
+
+        details = [f"{name}={count}" for (_, name), count in watched.items()]
+        details.append(f"WebSocketClientProtocol_closed={closed_protocols}")
+        details.append(f"WebSocketClientProtocol_open={open_protocols}")
+
+        if sample_closed_protocol is not None:
+            references = []
+            for referrer in gc.get_referrers(sample_closed_protocol):
+                if not isinstance(referrer, dict):
+                    continue
+                attributes = [
+                    str(key) for key, value in referrer.items() if value is sample_closed_protocol
+                ]
+                if not attributes:
+                    continue
+                owners = []
+                for owner in gc.get_referrers(referrer):
+                    owner_type = type(owner)
+                    if getattr(owner, "__dict__", None) is referrer:
+                        owners.append(f"{owner_type.__module__}.{owner_type.__name__}")
+                references.append(
+                    f"{','.join(owners) or 'unknown_owner'}[{','.join(attributes)}]"
+                )
+            details.append(
+                "closed_protocol_referrers=" + ("|".join(references[:6]) or "none_found")
+            )
+
+        del objects
+        return ",".join(details)
 
     def record_snapshot(self, platform: str) -> None:
         """Log a bounded allocation diff when the configured interval elapses."""
