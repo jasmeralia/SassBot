@@ -20,8 +20,8 @@ class MemoryProfiler:
         self.logger = logging.getLogger(__name__)
         self.logger.setLevel(log_level)
         self._lock = threading.Lock()
-        self._last_sample = 0.0
-        self._previous_sizes: dict[str, tuple[int, int]] | None = None
+        self._last_sample: dict[str, float] = {}
+        self._previous_sizes: dict[str, dict[str, tuple[int, int]]] = {}
         self._process = psutil.Process()
         if self.interval_seconds and not tracemalloc.is_tracing():
             tracemalloc.start(1)
@@ -96,7 +96,8 @@ class MemoryProfiler:
 
         with self._lock:
             now = time.monotonic()
-            if self._last_sample and now - self._last_sample < self.interval_seconds:
+            last_sample = self._last_sample.get(platform, 0.0)
+            if last_sample and now - last_sample < self.interval_seconds:
                 return
 
             snapshot = tracemalloc.take_snapshot()
@@ -106,18 +107,19 @@ class MemoryProfiler:
             rss = self._process.memory_info().rss
             object_counts = self._runtime_object_counts()
 
-            if self._previous_sizes is None:
+            previous_sizes = self._previous_sizes.get(platform)
+            if previous_sizes is None:
                 top = [
                     f"{site}={size / (1024 * 1024):.2f}MiB/{count}allocs"
                     for site, (size, count) in list(current_sizes.items())[:8]
                 ]
                 comparison = "baseline"
             else:
-                sites = current_sizes.keys() | self._previous_sizes.keys()
+                sites = current_sizes.keys() | previous_sizes.keys()
                 differences = []
                 for site in sites:
                     current_size, current_count = current_sizes.get(site, (0, 0))
-                    previous_size, previous_count = self._previous_sizes.get(site, (0, 0))
+                    previous_size, previous_count = previous_sizes.get(site, (0, 0))
                     size_diff = current_size - previous_size
                     count_diff = current_count - previous_count
                     if size_diff:
@@ -129,8 +131,8 @@ class MemoryProfiler:
                 ]
                 comparison = "interval_diff"
 
-            self._previous_sizes = current_sizes
-            self._last_sample = now
+            self._previous_sizes[platform] = current_sizes
+            self._last_sample[platform] = now
             tracemalloc.reset_peak()
             del statistics
             del snapshot
