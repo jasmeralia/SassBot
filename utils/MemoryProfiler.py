@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import ctypes
 import logging
 import threading
 import time
@@ -47,11 +48,15 @@ class MemoryProfiler:
         closed_protocols = 0
         open_protocols = 0
         sample_closed_protocol = None
+        sample_connection = None
         for obj in objects:
             kind = type(obj)
             key = (kind.__module__, kind.__name__)
             if key in watched:
                 watched[key] += 1
+            if key == ("nodriver.core.connection", "Connection"):
+                if sample_connection is None and getattr(obj, "websocket", None) is None:
+                    sample_connection = obj
             if key == ("websockets.legacy.client", "WebSocketClientProtocol"):
                 if getattr(obj, "closed", False):
                     closed_protocols += 1
@@ -86,8 +91,51 @@ class MemoryProfiler:
                 "closed_protocol_referrers=" + ("|".join(references[:6]) or "none_found")
             )
 
+        if sample_connection is not None:
+            references = []
+            for referrer in gc.get_referrers(sample_connection):
+                if isinstance(referrer, dict):
+                    attributes = [
+                        str(key) for key, value in referrer.items() if value is sample_connection
+                    ]
+                    owners = [
+                        f"{type(owner).__module__}.{type(owner).__name__}"
+                        for owner in gc.get_referrers(referrer)
+                        if getattr(owner, "__dict__", None) is referrer
+                    ]
+                    if attributes:
+                        references.append(
+                            f"{','.join(owners) or 'unknown_owner'}[{','.join(attributes)}]"
+                        )
+                elif isinstance(referrer, list) and sample_connection in referrer:
+                    owners = [
+                        f"{type(owner).__module__}.{type(owner).__name__}"
+                        for owner in gc.get_referrers(referrer)
+                        if getattr(owner, "__dict__", None) is referrer
+                    ]
+                    references.append(f"{','.join(owners) or 'list_owner'}[list]")
+            details.append("closed_connection_referrers=" + ("|".join(references[:6]) or "none_found"))
+
         del objects
         return ",".join(details)
+
+    @staticmethod
+    def _libc_heap_stats() -> str:
+        """Report glibc allocated/free arena bytes when mallinfo2 is available."""
+        class MallInfo2(ctypes.Structure):
+            _fields_ = [(name, ctypes.c_size_t) for name in (
+                "arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks",
+                "fsmblks", "uordblks", "fordblks", "keepcost",
+            )]
+
+        try:
+            mallinfo2 = ctypes.CDLL(None).mallinfo2
+            mallinfo2.restype = MallInfo2
+            stats = mallinfo2()
+            mib = 1024 * 1024
+            return f"libc_uordblks_mib={stats.uordblks / mib:.1f},libc_fordblks_mib={stats.fordblks / mib:.1f},libc_hblkhd_mib={stats.hblkhd / mib:.1f}"
+        except (AttributeError, OSError):
+            return "libc_heap=unavailable"
 
     def record_snapshot(self, platform: str) -> None:
         """Log a bounded allocation diff when the configured interval elapses."""
@@ -106,6 +154,7 @@ class MemoryProfiler:
             traced_current, traced_peak = tracemalloc.get_traced_memory()
             rss = self._process.memory_info().rss
             object_counts = self._runtime_object_counts()
+            libc_heap = self._libc_heap_stats()
 
             previous_sizes = self._previous_sizes.get(platform)
             if previous_sizes is None:
@@ -138,12 +187,13 @@ class MemoryProfiler:
             del snapshot
             self.logger.debug(
                 "Python allocation profile platform=%s comparison=%s rss_mib=%.1f "
-                "traced_current_mib=%.1f traced_peak_mib=%.1f objects=%s sites=%s",
+                "traced_current_mib=%.1f traced_peak_mib=%.1f objects=%s libc_heap=%s sites=%s",
                 platform,
                 comparison,
                 rss / (1024 * 1024),
                 traced_current / (1024 * 1024),
                 traced_peak / (1024 * 1024),
                 object_counts,
+                libc_heap,
                 "; ".join(top) if top else "no positive allocation sites",
             )
