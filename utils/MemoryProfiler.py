@@ -107,7 +107,9 @@ class MemoryProfiler:
                         references.append(
                             f"{','.join(owners) or 'unknown_owner'}[{','.join(attributes)}]"
                         )
-                elif isinstance(referrer, list) and sample_connection in referrer:
+                elif isinstance(referrer, list) and any(
+                    item is sample_connection for item in referrer
+                ):
                     owners = [
                         f"{type(owner).__module__}.{type(owner).__name__}"
                         for owner in gc.get_referrers(referrer)
