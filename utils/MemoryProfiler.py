@@ -121,9 +121,8 @@ class MemoryProfiler:
         del objects
         return ",".join(details)
 
-    @staticmethod
-    def _libc_heap_stats() -> str:
-        """Report glibc allocated/free arena bytes when mallinfo2 is available."""
+    def _libc_heap_stats(self) -> str:
+        """Trim large free glibc arenas and report the before/after heap state."""
         class MallInfo2(ctypes.Structure):
             _fields_ = [(name, ctypes.c_size_t) for name in (
                 "arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks",
@@ -131,11 +130,27 @@ class MemoryProfiler:
             )]
 
         try:
-            mallinfo2 = ctypes.CDLL(None).mallinfo2
+            libc = ctypes.CDLL(None)
+            mallinfo2 = libc.mallinfo2
             mallinfo2.restype = MallInfo2
-            stats = mallinfo2()
+            before = mallinfo2()
+            rss_before = self._process.memory_info().rss
+            trimmed = 0
+            if before.fordblks >= 64 * 1024 * 1024:
+                malloc_trim = libc.malloc_trim
+                malloc_trim.argtypes = [ctypes.c_size_t]
+                malloc_trim.restype = ctypes.c_int
+                trimmed = malloc_trim(0)
+            after = mallinfo2()
+            rss_after = self._process.memory_info().rss
             mib = 1024 * 1024
-            return f"libc_uordblks_mib={stats.uordblks / mib:.1f},libc_fordblks_mib={stats.fordblks / mib:.1f},libc_hblkhd_mib={stats.hblkhd / mib:.1f}"
+            return (
+                f"libc_uordblks_mib={after.uordblks / mib:.1f},"
+                f"libc_fordblks_mib={after.fordblks / mib:.1f},"
+                f"libc_hblkhd_mib={after.hblkhd / mib:.1f},"
+                f"malloc_trim={trimmed},"
+                f"rss_trimmed_mib={(rss_before - rss_after) / mib:.1f}"
+            )
         except (AttributeError, OSError):
             return "libc_heap=unavailable"
 
