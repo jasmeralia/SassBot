@@ -1,6 +1,7 @@
 import requests
 import random
 import nodriver as uc
+from nodriver.core import util as nodriver_util
 import globals
 import asyncio
 import ctypes
@@ -77,6 +78,7 @@ def LogProcessMemory(stage, browser=None, checkName=None):
 async def GetBrowser(proxy="", checkName=None):
     while globals.browserOpen:
         await asyncio.sleep(2 * baseSettings.NODRIVER_WAIT_MULTIPLIER)
+    registered_before = {id(browser) for browser in nodriver_util.get_registered_instances()}
     try:
         globals.browserOpen = True
         await asyncio.sleep(1 * baseSettings.NODRIVER_WAIT_MULTIPLIER)
@@ -101,6 +103,10 @@ async def GetBrowser(proxy="", checkName=None):
         return browser
     except Exception as e:
         logger.warning(f"error creating browser in GetBrowser: {e}")
+        registered_instances = nodriver_util.get_registered_instances()
+        for browser in tuple(registered_instances):
+            if id(browser) not in registered_before:
+                registered_instances.discard(browser)
         await asyncio.sleep(1 *  baseSettings.NODRIVER_WAIT_MULTIPLIER)
         KillUnconncetedBrowsers()
         await asyncio.sleep(1 *  baseSettings.NODRIVER_WAIT_MULTIPLIER)
@@ -191,5 +197,10 @@ async def CloseNDBrowser(browser, page=None, checkName=None):
             except Exception:
                 logger.warning("could not clean up remaining browser processes", exc_info=True)
     finally:
+        if browser is not None:
+            try:
+                nodriver_util.get_registered_instances().discard(browser)
+            except Exception:
+                logger.warning("could not unregister stopped browser", exc_info=True)
         globals.browserOpen = False
         LogProcessMemory("browser_closed", checkName=checkName)
